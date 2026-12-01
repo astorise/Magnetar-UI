@@ -1,0 +1,24 @@
+schema: spec-driven
+
+context: |
+  Magnetar-UI is the cross-platform desktop application for Magnetar built with
+  Tauri v2 (Rust shell + modern web frontend).
+
+  Architectural boundaries:
+  - Magnetar-UI communicates exclusively with `Magnetar-server` over HTTP/SSE
+    (OpenAI-compatible `/v1/*` endpoints and `/api/*` admin endpoints).
+  - Magnetar-UI SHALL NOT link `magnetar-runtime`, `wasmtime`, or native GPU
+    providers directly into the Tauri UI process.
+  - Magnetar-UI MAY bundle and manage `magnetar-server` as a Tauri sidecar
+    (`externalBin`) for one-click local desktop use, AND SHALL support
+    connecting to any remote `Magnetar-server` URL.
+  - Crash isolation: a server/GPU error MUST surface cleanly in the UI without
+    crashing the desktop shell, with one-click server restart in sidecar mode.
+
+rules:
+  proposal:
+    - State desktop UX scope, sidecar/remote connection boundaries, and non-goals.
+  specs:
+    - Use normative SHALL, SHOULD, and MAY language with Given/When/Then scenarios.
+  tasks:
+    - Include Tauri shell, frontend UI, sidecar lifecycle, test, and CI tasks.
