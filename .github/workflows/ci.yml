@@ -31,7 +31,8 @@ jobs:
       - name: Install cargo-deny
         uses: taiki-e/install-action@0614e0a5e6fe0661086946cfd68c8fbcc0b19549 # cargo-deny
       - name: Check advisories, bans, licenses and sources
-        run: cargo deny --manifest-path src-tauri/Cargo.toml check --config deny.toml
+        working-directory: src-tauri
+        run: cargo deny check
 
   tauri-rust:
     name: quality / tauri (${{ matrix.os }})
