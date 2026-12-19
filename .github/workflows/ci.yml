@@ -23,6 +23,16 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  deny:
+    name: quality / cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@0614e0a5e6fe0661086946cfd68c8fbcc0b19549 # cargo-deny
+      - name: Check advisories, bans, licenses and sources
+        run: cargo deny --manifest-path src-tauri/Cargo.toml check --config deny.toml
+
   tauri-rust:
     name: quality / tauri (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -31,7 +41,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install pinned Rust toolchain
+        run: rustup show
       - name: Install Linux Tauri system dependencies
         if: runner.os == 'Linux'
         run: |
@@ -43,9 +55,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --all-targets
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
