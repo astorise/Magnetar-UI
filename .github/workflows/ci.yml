@@ -32,7 +32,7 @@ jobs:
         uses: taiki-e/install-action@9f05aa077ab051af13edafafebe4f67edf00549b # cargo-deny
       - name: Check advisories, bans, licenses and sources
         working-directory: src-tauri
-        run: cargo deny check
+        run: cargo deny --locked check
 
   tauri-rust:
     name: quality / tauri (${{ matrix.os }})
