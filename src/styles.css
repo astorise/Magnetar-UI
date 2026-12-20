@@ -280,3 +280,26 @@ textarea {
   gap: 4px;
   font-size: 0.9rem;
 }
+
+.sidecar-card {
+  margin-bottom: 16px;
+}
+
+.button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.log-view {
+  margin: 12px 0 0;
+  padding: 10px;
+  max-height: 180px;
+  overflow-y: auto;
+  background: #12151e;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+}

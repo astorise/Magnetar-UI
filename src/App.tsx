@@ -5,6 +5,15 @@ import {
   ResidentModelInfo,
   SystemInfo,
 } from "./api/magnetarClient";
+import {
+  SidecarStatus,
+  extractPort,
+  getSidecarLogs,
+  getSidecarStatus,
+  isTauriRuntime,
+  startSidecar,
+  stopSidecar,
+} from "./api/sidecarClient";
 
 type Tab = "chat" | "models" | "system" | "settings";
 
@@ -63,10 +72,15 @@ export default function App() {
   const [activeConvId, setActiveConvId] = useState<string>(() => conversations[0].id);
 
   const [models, setModels] = useState<ResidentModelInfo[]>([]);
-  const [selectedModel, setSelectedModel] = useState<string>("qwen-test");
+  const [selectedModel, setSelectedModel] = useState<string>("");
   const [systemInfo, setSystemInfo] = useState<SystemInfo | null>(null);
   const [connected, setConnected] = useState<boolean>(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+
+  const tauriAvailable = useMemo(() => isTauriRuntime(), []);
+  const [sidecarStatus, setSidecarStatus] = useState<SidecarStatus | null>(null);
+  const [sidecarLogs, setSidecarLogs] = useState<string[]>([]);
+  const [sidecarBusy, setSidecarBusy] = useState<boolean>(false);
 
   const [input, setInput] = useState<string>("");
   const [streaming, setStreaming] = useState<boolean>(false);
@@ -89,7 +103,24 @@ export default function App() {
     localStorage.setItem(STORAGE_CONVS, JSON.stringify(conversations));
   }, [conversations]);
 
+  async function refreshSidecarState() {
+    if (!tauriAvailable) return;
+    try {
+      const [status, logs] = await Promise.all([
+        getSidecarStatus(),
+        getSidecarLogs(),
+      ]);
+      setSidecarStatus(status);
+      setSidecarLogs(logs);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
   async function refreshServerState() {
+    if (tauriAvailable) {
+      void refreshSidecarState();
+    }
     try {
       await client.health();
       setConnected(true);
@@ -100,12 +131,47 @@ export default function App() {
       ]);
       setModels(modelList);
       setSystemInfo(sys);
-      if (modelList.length > 0 && !modelList.some((m) => m.id === selectedModel)) {
-        setSelectedModel(modelList[0].id);
+      if (modelList.length === 0) {
+        setSelectedModel("");
+      } else if (!modelList.some((m) => m.id === selectedModel)) {
+        const preferred = modelList.find((m) => m.loaded) ?? modelList[0];
+        setSelectedModel(preferred.id);
       }
     } catch (err) {
       setConnected(false);
       setStatusError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleStartSidecar() {
+    if (!tauriAvailable || sidecarBusy) return;
+    setSidecarBusy(true);
+    setStatusError(null);
+    try {
+      const status = await startSidecar({ port: extractPort(settings.baseUrl) });
+      setSidecarStatus(status);
+      setSidecarLogs(await getSidecarLogs());
+      window.setTimeout(() => void refreshServerState(), 500);
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSidecarBusy(false);
+    }
+  }
+
+  async function handleStopSidecar() {
+    if (!tauriAvailable || sidecarBusy) return;
+    setSidecarBusy(true);
+    setStatusError(null);
+    try {
+      const status = await stopSidecar();
+      setSidecarStatus(status);
+      setSidecarLogs(await getSidecarLogs());
+      void refreshServerState();
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSidecarBusy(false);
     }
   }
 
@@ -148,7 +214,7 @@ export default function App() {
 
   async function sendMessage() {
     const text = input.trim();
-    if (!text || streaming) return;
+    if (!text || streaming || !selectedModel) return;
 
     const userMsg: ChatMessage = { role: "user", content: text };
     const assistantMsg: ChatMessage = { role: "assistant", content: "" };
@@ -300,9 +366,10 @@ export default function App() {
                 <select
                   value={selectedModel}
                   onChange={(e) => setSelectedModel(e.target.value)}
+                  disabled={models.length === 0}
                 >
                   {models.length === 0 ? (
-                    <option value="qwen-test">qwen-test</option>
+                    <option value="">No models available</option>
                   ) : (
                     models.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -317,7 +384,11 @@ export default function App() {
 
             <div className="messages">
               {activeConv.messages.length === 0 && (
-                <div className="empty">Send a message to start chatting with {selectedModel}.</div>
+                <div className="empty">
+                  {selectedModel
+                    ? `Send a message to start chatting with ${selectedModel}.`
+                    : "Connect to a server and select a model to start chatting."}
+                </div>
               )}
               {activeConv.messages.map((m, idx) => (
                 <div key={idx} className={`msg ${m.role}`}>
@@ -345,7 +416,11 @@ export default function App() {
                   Stop
                 </button>
               ) : (
-                <button className="primary" onClick={() => void sendMessage()} disabled={!input.trim()}>
+                <button
+                  className="primary"
+                  onClick={() => void sendMessage()}
+                  disabled={!input.trim() || !selectedModel}
+                >
                   Send
                 </button>
               )}
@@ -388,6 +463,49 @@ export default function App() {
               <h2>System & Providers</h2>
               <button onClick={() => void refreshServerState()}>Refresh</button>
             </div>
+            {tauriAvailable ? (
+              <div className="card sidecar-card">
+                <div className="card-title">
+                  <strong>Local Sidecar</strong>
+                  <span
+                    className={`badge ${sidecarStatus?.phase === "running" ? "online" : ""}`}
+                  >
+                    {sidecarStatus?.phase ?? "stopped"}
+                  </span>
+                </div>
+                <p className="muted">
+                  Port: {sidecarStatus?.port ?? extractPort(settings.baseUrl)}
+                  {sidecarStatus?.pid ? ` · PID: ${sidecarStatus.pid}` : ""}
+                  {sidecarStatus?.last_exit_code !== null &&
+                  sidecarStatus?.last_exit_code !== undefined
+                    ? ` · Exit code: ${sidecarStatus.last_exit_code}`
+                    : ""}
+                </p>
+                <div className="button-row">
+                  <button
+                    className="primary"
+                    disabled={sidecarBusy || sidecarStatus?.phase === "running"}
+                    onClick={() => void handleStartSidecar()}
+                  >
+                    Start Sidecar
+                  </button>
+                  <button
+                    className="danger"
+                    disabled={sidecarBusy || sidecarStatus?.phase !== "running"}
+                    onClick={() => void handleStopSidecar()}
+                  >
+                    Stop Sidecar
+                  </button>
+                </div>
+                {sidecarLogs.length > 0 && (
+                  <pre className="log-view">{sidecarLogs.slice(-50).join("\n")}</pre>
+                )}
+              </div>
+            ) : (
+              <p className="muted">
+                Sidecar lifecycle controls are only available inside the Tauri desktop app.
+              </p>
+            )}
             {systemInfo ? (
               <div className="card-grid">
                 <div className="card">
@@ -465,9 +583,33 @@ export default function App() {
                   }
                 />
               </label>
-              <button className="primary" onClick={() => void refreshServerState()}>
-                Test Connection
-              </button>
+              <div className="button-row">
+                <button className="primary" onClick={() => void refreshServerState()}>
+                  Test Connection
+                </button>
+                {settings.mode === "sidecar" && tauriAvailable && (
+                  <>
+                    <button
+                      disabled={sidecarBusy || sidecarStatus?.phase === "running"}
+                      onClick={() => void handleStartSidecar()}
+                    >
+                      Start Sidecar
+                    </button>
+                    <button
+                      className="danger"
+                      disabled={sidecarBusy || sidecarStatus?.phase !== "running"}
+                      onClick={() => void handleStopSidecar()}
+                    >
+                      Stop Sidecar
+                    </button>
+                  </>
+                )}
+              </div>
+              {settings.mode === "sidecar" && !tauriAvailable && (
+                <p className="muted">
+                  Running in browser mode: start magnetar-server manually or launch the Tauri desktop app to manage the sidecar.
+                </p>
+              )}
             </div>
           </section>
         )}
